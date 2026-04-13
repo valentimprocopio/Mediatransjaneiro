@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MediaCast - Trans Janeiro PRO</title>
+    <script src="https://cdn.jsdelivr.net/npm/webcast-js@1.1.3/dist/webcast.min.js"></script>
+    <style>
+        :root { --primary: #3f51b5; --accent: #00bcd4; --bg: #121212; --panel: #1e1e1e; --red: #ff1744; --orange: #ff9800; --green: #4caf50; }
+        body { background: var(--bg); color: white; font-family: sans-serif; margin: 0; padding-bottom: 50px; }
+        .header { background: var(--primary); padding: 15px; text-align: center; font-weight: bold; }
+        .tabs { display: flex; background: var(--primary); overflow-x: auto; }
+        .tab { flex: 1; padding: 12px; text-align: center; cursor: pointer; font-size: 0.7rem; opacity: 0.7; white-space: nowrap; }
+        .tab.active { opacity: 1; border-bottom: 3px solid white; }
+        .content { padding: 15px; display: none; }
+        .content.active { display: block; }
+        
+        .display { background: #000; padding: 20px; border-radius: 10px; text-align: center; border: 1px solid #333; margin-bottom: 15px; }
+        .vu-container { height: 12px; background: #222; border-radius: 6px; margin-top: 10px; overflow: hidden; border: 1px solid #444; }
+        #vu-bar { height: 100%; width: 0%; background: linear-gradient(90deg, #0f0 70%, #ff0 85%, #f00 100%); transition: width 0.1s; }
+
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        button { padding: 15px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; color: white; text-transform: uppercase; transition: 0.2s; }
+        .btn-main { background: var(--accent); grid-column: span 2; font-size: 1rem; }
+        .btn-main.on { background: var(--red); animation: blink 1s infinite; }
+        .btn-sec { background: #333; border: 1px solid #444; }
+        .btn-sec.on { background: var(--red); border-color: white; }
+        
+        .list { background: #000; border-radius: 8px; margin-top: 10px; max-height: 250px; overflow-y: auto; border: 1px solid #333; }
+        .item { padding: 12px; border-bottom: 1px solid #222; font-size: 0.85rem; display: flex; justify-content: space-between; cursor: pointer; }
+        .item.playing { color: var(--accent); border-left: 5px solid var(--accent); background: #1a1a1a; }
+        
+        /* Estilo Grade de Vinhetas */
+        .vinh-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+        .btn-vinh { background: var(--green); padding: 10px; font-size: 0.7rem; height: 60px; overflow: hidden; display: flex; align-items: center; justify-content: center; text-align: center; }
+
+        input, select { width: 100%; padding: 12px; margin: 5px 0; background: #000; border: 1px solid #444; color: var(--accent); border-radius: 5px; box-sizing: border-box; }
+        @keyframes blink { 50% { opacity: 0.7; } }
+    </style>
+</head>
+<body>
+
+    <div class="header">MediaCast Trans Janeiro PRO</div>
+    
+    <div class="tabs">
+        <div class="tab active" onclick="showTab('tab-radio', this)">RADIO</div>
+        <div class="tab" onclick="showTab('tab-musica', this)">MUSICAS</div>
+        <div class="tab" onclick="showTab('tab-vinhetas', this)">VINHETAS</div>
+        <div class="tab" onclick="showTab('tab-config', this)">STREAMING</div>
+    </div>
+
+    <div id="tab-radio" class="content active">
+        <div class="display">
+            <div id="status" style="font-weight: bold;">SISTEMA OFFLINE</div>
+            <div id="track-name" style="font-size: 0.8rem; color: #888; margin-top: 8px;">Nenhuma música carregada</div>
+            <div class="vu-container"><div id="vu-bar"></div></div>
+        </div>
+
+        <div class="grid">
+            <button id="btnConnect" class="btn-main" onclick="toggleStream()">🔴 INICIAR TRANSMISSÃO</button>
+            <button id="btnMic" class="btn-sec" onclick="toggleMic()">🎙️ MIC: OFF</button>
+            <button id="btnMudo" class="btn-sec" onclick="toggleMudo()">🔇 MUDO</button>
+            <button id="btnAuto" class="btn-sec on" onclick="toggleAuto()">🔄 AUTO: ON</button>
+            <button style="background:#6200ea; grid-column: span 2;" onclick="falarHora()">📢 FALAR HORA ATUAL</button>
+        </div>
+    </div>
+
+    <div id="tab-musica" class="content">
+        <button style="background:var(--primary); width:100%;" onclick="document.getElementById('fMusica').click()">+ CARREGAR PLAYLIST</button>
+        <input type="file" id="fMusica" multiple hidden onchange="loadFiles(this, 'musica')">
+        <div class="list" id="playlist-view"></div>
+    </div>
+
+    <div id="tab-vinhetas" class="content">
+        <button style="background:var(--green); width:100%;" onclick="document.getElementById('fVinhetas').click()">+ CARREGAR LISTA DE VINHETAS</button>
+        <input type="file" id="fVinhetas" multiple hidden onchange="loadFiles(this, 'vinheta')">
+        <div class="vinh-grid" id="vinhetas-view">
+            </div>
+    </div>
+
+    <div id="tab-config" class="content">
+        <input type="text" id="srvIp" placeholder="IP/Host">
+        <input type="text" id="srvPort" placeholder="Porta">
+        <input type="password" id="srvPass" placeholder="Senha">
+    </div>
+
+    <audio id="player" crossorigin="anonymous"></audio>
+    <audio id="vinhPlayer"></audio>
+
+<script>
+    let audioCtx, mixer, musicGainNode, analyser, dataArray, micSource, micStream;
+    let musicas = [], vinhetas = [], indiceAtual = 0;
+    let isLive = false, isMicOn = false, isMudo = false, isAuto = true;
+
+    const player = document.getElementById('player');
+    const vinhPlayer = document.getElementById('vinhPlayer');
+
+    async function initAudio() {
+        if (audioCtx) return;
+        try {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            mixer = audioCtx.createGain();
+            musicGainNode = audioCtx.createGain();
+            analyser = audioCtx.createAnalyser();
+            
+            const source = audioCtx.createMediaElementSource(player);
+            const vinhSource = audioCtx.createMediaElementSource(vinhPlayer);
+
+            source.connect(musicGainNode);
+            vinhSource.connect(mixer); // Vinheta entra direto no mixer (volume total)
+            musicGainNode.connect(mixer);
+            
+            mixer.connect(analyser);
+            analyser.connect(audioCtx.destination);
+            
+            analyser.fftSize = 64;
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+            updateVU();
+        } catch (e) { alert("Erro de Áudio. Use HTTPS."); }
+    }
+
+    function updateVU() {
+        if (!analyser) return;
+        analyser.getByteFrequencyData(dataArray);
+        let avg = (dataArray.reduce((a, b) => a + b, 0) / dataArray.length);
+        document.getElementById('vu-bar').style.width = (isLive || isMicOn) ? Math.min(avg * 2, 100) + "%" : "0%";
+        requestAnimationFrame(updateVU);
+    }
+
+    async function toggleStream() {
+        await initAudio();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+        isLive = !isLive;
+        document.getElementById('btnConnect').classList.toggle('on', isLive);
+        document.getElementById('btnConnect').innerText = isLive ? "⏹️ PARAR TRANSMISSÃO" : "🔴 INICIAR TRANSMISSÃO";
+        document.getElementById('status').innerText = isLive ? "🔴 NO AR" : "SISTEMA OFFLINE";
+        if (isLive && musicas.length > 0) player.play(); else player.pause();
+    }
+
+    async function toggleMic() {
+        await initAudio();
+        if (!micStream) {
+            micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            micSource = audioCtx.createMediaStreamSource(micStream);
+        }
+        isMicOn = !isMicOn;
+        if (isMicOn) {
+            micSource.connect(mixer);
+            musicGainNode.gain.setTargetAtTime(0.2, audioCtx.currentTime, 0.1);
+        } else {
+            micSource.disconnect(mixer);
+            musicGainNode.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.3);
+        }
+        document.getElementById('btnMic').classList.toggle('on', isMicOn);
+        document.getElementById('btnMic').innerText = isMicOn ? "🎙️ MIC: LIGADO" : "🎙️ MIC: OFF";
+    }
+
+    function loadFiles(el, tipo) {
+        const files = Array.from(el.files);
+        if (tipo === 'musica') {
+            musicas = files;
+            renderPlaylist();
+            tocarMusica(0);
+        } else {
+            vinhetas = files;
+            renderVinhetas();
+        }
+    }
+
+    function tocarMusica(index) {
+        if (!musicas[index]) return;
+        indiceAtual = index;
+        player.src = URL.createObjectURL(musicas[index]);
+        document.getElementById('track-name').innerText = musicas[index].name;
+        if (isLive) player.play();
+        renderPlaylist();
+    }
+
+    function dispararVinheta(index) {
+        if (!vinhetas[index]) return;
+        // Ducking automático para a vinheta
+        musicGainNode.gain.setTargetAtTime(0.2, audioCtx.currentTime, 0.1);
+        
+        vinhPlayer.src = URL.createObjectURL(vinhetas[index]);
+        vinhPlayer.play();
+        
+        vinhPlayer.onended = () => {
+            if (!isMicOn) musicGainNode.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.5);
+        };
+    }
+
+    player.onended = () => {
+        if (isAuto && musicas.length > 0) {
+            indiceAtual = (indiceAtual + 1) % musicas.length;
+            tocarMusica(indiceAtual);
+        }
+    };
+
+    function renderPlaylist() {
+        document.getElementById('playlist-view').innerHTML = musicas.map((m, i) => `
+            <div class="item ${i === indiceAtual ? 'playing' : ''}" onclick="tocarMusica(${i})">
+                <span>${i + 1}. ${m.name.substring(0,30)}</span><span>▶</span>
+            </div>`).join('');
+    }
+
+    function renderVinhetas() {
+        document.getElementById('vinhetas-view').innerHTML = vinhetas.map((v, i) => `
+            <button class="btn-vinh" onclick="dispararVinheta(${i})">${v.name.substring(0,20)}</button>
+        `).join('');
+    }
+
+    function toggleMudo() {
+        if (!mixer) return;
+        isMudo = !isMudo;
+        mixer.gain.value = isMudo ? 0 : 1;
+        document.getElementById('btnMudo').classList.toggle('on', isMudo);
+    }
+
+    function toggleAuto() {
+        isAuto = !isAuto;
+        document.getElementById('btnAuto').classList.toggle('on', isAuto);
+        document.getElementById('btnAuto').innerText = isAuto ? "🔄 AUTO: ON" : "🔄 AUTO: OFF";
+    }
+
+    function falarHora() {
+        const msg = new SpeechSynthesisUtterance(`Rádio Trans Janeiro. Agora são ${new Date().getHours()} horas e ${new Date().getMinutes()} minutos.`);
+        msg.lang = 'pt-BR';
+        window.speechSynthesis.speak(msg);
+    }
+
+    function showTab(id, el) {
+        document.querySelectorAll('.content').forEach(c => c.classList.remove('active'));
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.getElementById(id).classList.add('active');
+        el.classList.add('active');
+    }
+</script>
+</body>
+</html>
